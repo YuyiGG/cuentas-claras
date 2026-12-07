@@ -1,4 +1,4 @@
-import { applyAction } from './reducer.js';
+import { applyAction, COLORS } from './reducer.js';
 import { compute, fmt } from './calc.js';
 
 // ---------------- utilidades ----------------
@@ -8,7 +8,9 @@ const app = $('#app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join('');
 const initials = (n) => n.split(' ').map((w) => w[0]).join('').slice(0, 2);
-const av = (p, cls = '') => p ? `<span class="av ${cls}" style="background:${p.color}" title="${esc(p.name)}">${esc(initials(p.name))}</span>` : '';
+// color pastel según el orden en la mesa (así también se ven bien las mesas antiguas)
+const colorOf = (p) => { const i = S.mesa?.people.findIndex((x) => x.id === p.id) ?? -1; return i >= 0 ? COLORS[i % COLORS.length] : COLORS[0]; };
+const av = (p, cls = '') => p ? `<span class="av ${cls}" style="background:${colorOf(p)}" title="${esc(p.name)}">${esc(initials(p.name))}</span>` : '';
 const parseMoney = (v) => {
   const s = String(v ?? '').replace(/[^\d,.-]/g, '');
   if (!s) return NaN;
@@ -828,7 +830,6 @@ function renderHome(error) {
       <h1>Dividir la cuenta <em>sin sacar la calculadora.</em></h1>
       <p>Foto a la boleta (o a la carta), cada uno marca lo suyo desde su celular y la app dice quién le transfiere cuánto a quién. Con el detalle a la vista para que nadie desconfíe.</p>
     </section>
-    <div class="steps"><div><b>📸</b>Foto a la boleta o carta</div><div><b>✋</b>Cada uno marca lo suyo</div><div><b>💸</b>Quién le paga a quién</div></div>
     ${error ? `<div class="notice warn" style="margin-bottom:14px">${esc(error)}</div>` : ''}
     <form class="card" data-create>
       <h2>Nueva mesa</h2>

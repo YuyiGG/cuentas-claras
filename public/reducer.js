@@ -1,10 +1,7 @@
 // Lógica de cambios de la mesa. La usa el servidor (fuente de verdad)
 // y el navegador (para que los toques se vean al instante).
 
-export const COLORS = [
-  '#E4572E', '#17A398', '#F2A900', '#5B8E3E', '#7E52A0', '#2E86AB',
-  '#D9480F', '#C2185B', '#00897B', '#6D4C41', '#3949AB', '#9E9D24',
-];
+export const COLORS = ['#F4B6A6', '#A8D8C2', '#C7B9F2', '#F1DA9A', '#A9C9F0', '#F2B8D2', '#BCD9A0', '#F6C8A0', '#A6D7E3', '#DCC7A8', '#B9BEF4', '#E8AEB0'];
 
 const MAX_PEOPLE = 40;
 const MAX_ITEMS = 400;
