@@ -102,9 +102,24 @@ async function poll(force = false) {
       render();
     }
   } catch (e) {
+    if (e.status === 404) return mesaGone();
     S.online = false;
     $('.sync')?.classList.add('off');
   }
+}
+
+function forgetMesa(id) {
+  store.set('cc:recent', store.get('cc:recent', []).filter((x) => x.id !== id));
+  store.del(`cc:pid:${id}`);
+}
+
+function mesaGone() {
+  const id = S.mesa?.id;
+  clearInterval(S.timer);
+  closeModal();
+  if (id) forgetMesa(id);
+  history.replaceState(null, '', '/');
+  renderHome('Esta mesa fue eliminada por quien la creó.');
 }
 
 function startPolling() {
@@ -149,6 +164,7 @@ function renderMesa() {
       <h1 class="grow"><button data-act="rename-mesa" style="all:unset;cursor:pointer;display:block;overflow:hidden;text-overflow:ellipsis">${esc(m.title)}</button></h1>
       <button class="code-pill" data-act="share">${m.id}</button>
       <button class="icon-btn" data-act="share" aria-label="Invitar">⤴</button>
+      <button class="icon-btn" data-act="mesa-menu" aria-label="Opciones de la mesa">⋯</button>
     </div>
     <div class="people">
       ${m.people.map((p) => `<button class="chip ${p.id === S.pid ? 'me' : ''}" data-act="person" data-id="${p.id}">${av(p)}${esc(p.name)}${p.id === S.pid ? ' (tú)' : ''}</button>`).join('')}
@@ -655,6 +671,49 @@ function openPerson(id) {
   });
 }
 
+function openMesaMenu() {
+  const m = S.mesa;
+  const ownerId = m.owner || m.people[0]?.id;
+  const owner = person(ownerId);
+  const isOwner = ownerId === S.pid;
+  modal(`<h2>Opciones de la mesa</h2>
+    <button class="btn ghost block" data-r>✏️ Cambiar nombre de la mesa</button>
+    <div class="spacer"></div>
+    <button class="btn ghost block" data-s>⤴ Invitar gente</button>
+    <div class="spacer"></div>
+    <button class="btn ghost block" data-leave>🚪 Salir y quitarla de este celular</button>
+    <p class="muted small" style="margin:6px 2px 14px">La mesa sigue existiendo para los demás; puedes volver con el código ${m.id}.</p>
+    ${isOwner
+      ? `<button class="btn danger block" data-del>🗑 Eliminar mesa para todos</button>
+         <p class="muted small" style="margin:6px 2px 0">Se borra todo (ítems, cuentas y transferencias) para todas las personas. No se puede deshacer.</p>`
+      : `<p class="muted small" style="margin:0 2px">Solo ${owner ? esc(owner.name) : 'quien creó la mesa'} puede eliminarla para todos. Igual se borra sola a los 14 días.</p>`}`, (sh) => {
+    $('[data-r]', sh).onclick = () => handlers['rename-mesa']();
+    $('[data-s]', sh).onclick = () => openShare();
+    $('[data-leave]', sh).onclick = () => {
+      forgetMesa(m.id);
+      clearInterval(S.timer);
+      closeModal();
+      history.pushState(null, '', '/');
+      renderHome();
+      toast('Quitaste la mesa de este celular');
+    };
+    $('[data-del]', sh)?.addEventListener('click', async () => {
+      if (!confirm(`¿Eliminar "${m.title}" para todos? Esto no se puede deshacer.`)) return;
+      try {
+        const r = await fetch(`/api/mesa?id=${m.id}&pid=${encodeURIComponent(S.pid)}`, { method: 'DELETE' });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || 'No se pudo eliminar');
+        forgetMesa(m.id);
+        clearInterval(S.timer);
+        closeModal();
+        history.pushState(null, '', '/');
+        renderHome();
+        toast('Mesa eliminada');
+      } catch (e) { toast(e.message); }
+    });
+  });
+}
+
 function summaryText() {
   const m = S.mesa, c = compute(m);
   const lines = [`🧾 *${m.title}* — Cuentas Claras`, `Total: ${fmt(c.grandTotal)}${m.tipPct ? ` (incluye propina ${m.tipPct}%)` : ''}`, ''];
@@ -679,6 +738,7 @@ const handlers = {
   scan: (t) => openScan(t.dataset.kind),
   share: () => openShare(),
   person: (t) => openPerson(t.dataset.id),
+  'mesa-menu': () => openMesaMenu(),
   'see-free': () => { S.tab = 'consumo'; S.filter = 'libre'; render(); window.scrollTo(0, 0); },
   'rename-mesa': async () => {
     const t = await askText({ title: 'Nombre de la mesa', label: 'Nombre', value: S.mesa.title });
@@ -784,7 +844,7 @@ function renderHome(error) {
       <h2>Unirme a una mesa</h2>
       <div class="row"><input name="code" class="code-input grow" placeholder="CÓDIGO" maxlength="6" autocomplete="off" required /><button class="btn">Entrar</button></div>
     </form>
-    ${recent.length ? `<section class="card recent"><h3>Mesas recientes</h3>${recent.map((r) => `<a href="/?m=${r.id}"><span>${esc(r.title)}</span><span class="mono muted">${r.id}</span></a>`).join('')}</section>` : ''}
+    ${recent.length ? `<section class="card recent"><h3>Mesas recientes</h3>${recent.map((r) => `<div class="recent-row"><a href="/?m=${r.id}"><span>${esc(r.title)}</span><span class="mono muted">${r.id}</span></a><button class="x-btn" data-forget="${r.id}" aria-label="Quitar ${esc(r.title)} de recientes">×</button></div>`).join('')}</section>` : ''}
     <p class="muted small" style="text-align:center;padding:10px 0 40px">Cuentas claras conservan la amistad 🤝</p>
   </div>`;
 
@@ -809,6 +869,7 @@ function renderHome(error) {
       btn.textContent = 'Crear mesa';
     }
   });
+  $$('[data-forget]').forEach((b) => b.addEventListener('click', () => { forgetMesa(b.dataset.forget); renderHome(); toast('Quitada de recientes'); }));
   $('[data-join]').addEventListener('submit', (e) => {
     e.preventDefault();
     const code = e.target.code.value.trim().toUpperCase();

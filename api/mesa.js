@@ -1,5 +1,5 @@
 import { applyAction, newMesa, ActionError } from '../public/reducer.js';
-import { getVersion, getMesa, createMesa, saveIfVersion } from './_store.js';
+import { getVersion, getMesa, createMesa, saveIfVersion, deleteMesa } from './_store.js';
 
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ID_RE = /^[A-Z0-9]{6}$/;
@@ -45,6 +45,7 @@ export async function POST(request) {
         let m = newMesa({ id, title: c.title, mode: c.mode, now: Date.now() });
         m = applyAction(m, { type: 'join', pid: c.pid, name: c.name }, Date.now());
         m.log[0].msg = `${m.people[0].name} creó la mesa`;
+        m.owner = c.pid;
         m.v = 1;
         if (await createMesa(m)) return json({ mesa: m });
       }
@@ -63,6 +64,25 @@ export async function POST(request) {
     return json({ error: 'Mucha gente editando a la vez, intenta de nuevo' }, 409);
   } catch (e) {
     if (e instanceof ActionError) return json({ error: e.message }, 400);
+    console.error(e);
+    return json({ error: 'Error del servidor' }, 500);
+  }
+}
+
+// DELETE /api/mesa?id=ABC123&pid=xxxx  → solo quien creó la mesa puede eliminarla
+export async function DELETE(request) {
+  try {
+    const u = new URL(request.url);
+    const id = (u.searchParams.get('id') || '').toUpperCase();
+    const pid = u.searchParams.get('pid') || '';
+    if (!ID_RE.test(id)) return json({ error: 'Código inválido' }, 400);
+    const m = await getMesa(id);
+    if (!m) return json({ ok: true }); // ya no existe
+    const owner = m.owner || m.people[0]?.id;
+    if (!pid || pid !== owner) return json({ error: 'Solo quien creó la mesa puede eliminarla' }, 403);
+    await deleteMesa(id);
+    return json({ ok: true });
+  } catch (e) {
     console.error(e);
     return json({ error: 'Error del servidor' }, 500);
   }

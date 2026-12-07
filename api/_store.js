@@ -68,6 +68,12 @@ export async function saveIfVersion(id, expectedV, state) {
   return r === 1;
 }
 
+export async function deleteMesa(id) {
+  if (!hasRedis) return mem.delete(id);
+  await redis(['DEL', K(id), KV(id)]);
+  return true;
+}
+
 export async function exists(id) {
   return (await getVersion(id)) != null;
 }
