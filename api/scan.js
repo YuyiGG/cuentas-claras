@@ -1,7 +1,44 @@
-// Lee la foto de una boleta o de una carta con IA (Claude) y devuelve los ítems.
+// Lee la foto de una boleta o de una carta con IA y devuelve los ítems.
+// Usa Google Gemini (GEMINI_API_KEY, tiene plan gratis sin tarjeta) o Claude (ANTHROPIC_API_KEY).
 import { exists } from './_store.js';
 
-const MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
+const GEMINI_MODELS = [process.env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'].filter(Boolean);
+const CLAUDE_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
+
+async function askGemini(key, imgs, prompt) {
+  const parts = [...imgs.map((i) => ({ inline_data: { mime_type: i.type, data: i.data } })), { text: prompt }];
+  let last = '';
+  for (const model of GEMINI_MODELS) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok) {
+      const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+      if (text) return text;
+      last = 'respuesta vacía';
+      continue;
+    }
+    last = `${model}: ${r.status} ${data.error?.message || ''}`;
+    console.error('Gemini error', last);
+    if (r.status === 400 || r.status === 401 || r.status === 403) throw new Error(last); // clave mala: no sirve probar otro modelo
+  }
+  throw new Error(last);
+}
+
+async function askClaude(key, imgs, prompt) {
+  const content = [...imgs.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.type, data: i.data } })), { type: 'text', text: prompt }];
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 8000, messages: [{ role: 'user', content }] }),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(`Claude ${r.status} ${data.error?.message || ''}`);
+  return (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+}
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -43,9 +80,10 @@ function extractJson(text) {
 }
 
 export async function POST(request) {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) {
-    return json({ error: 'El escaneo con IA no está configurado (falta ANTHROPIC_API_KEY). Puedes agregar los ítems a mano.' }, 501);
+  const gemini = process.env.GEMINI_API_KEY;
+  const claude = process.env.ANTHROPIC_API_KEY;
+  if (!gemini && !claude) {
+    return json({ error: 'El escaneo con IA no está configurado (falta GEMINI_API_KEY). Puedes agregar los ítems a mano.' }, 501);
   }
   let body;
   try {
@@ -61,30 +99,22 @@ export async function POST(request) {
   const images = (Array.isArray(body.images) ? body.images : []).slice(0, 4);
   if (!images.length) return json({ error: 'No llegó ninguna foto' }, 400);
 
-  const content = [];
+  const imgs = [];
   for (const img of images) {
     const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(String(img));
     if (!m) return json({ error: 'Formato de imagen no soportado' }, 400);
-    content.push({ type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } });
+    imgs.push({ type: m[1], data: m[2] });
   }
-  content.push({ type: 'text', text: PROMPTS[kind] });
 
   try {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ model: MODEL, max_tokens: 8000, messages: [{ role: 'user', content }] }),
-    });
-    const data = await r.json();
-    if (!r.ok) {
-      console.error('Anthropic error', r.status, data);
-      return json({ error: 'La IA no pudo leer la foto. Intenta con otra foto más nítida.' }, 502);
+    let text;
+    try {
+      text = gemini ? await askGemini(gemini, imgs, PROMPTS[kind]) : await askClaude(claude, imgs, PROMPTS[kind]);
+    } catch (e) {
+      console.error(e);
+      const busy = /429|quota|exhausted/i.test(e.message);
+      return json({ error: busy ? 'Se alcanzó el límite gratis de la IA por ahora. Espera un minuto o agrega los ítems a mano.' : 'La IA no pudo leer la foto. Intenta con otra foto más nítida.' }, 502);
     }
-    const text = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
     const parsed = extractJson(text);
     const items = (parsed.items || [])
       .map((i) => ({
