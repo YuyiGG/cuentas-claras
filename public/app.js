@@ -480,7 +480,8 @@ function openScan(kind) {
       <label class="btn ghost grow">🖼 Galería<input type="file" accept="image/*" multiple hidden data-in /></label>
     </div>
     <div class="thumbs"></div>
-    <button class="btn block" data-go disabled>Leer ${isMenu ? 'carta' : 'boleta'} con IA</button>
+    <button class="btn block" data-go disabled>Leer ${isMenu ? 'carta' : 'boleta'}</button>
+    <button class="btn ghost block sm" style="margin-top:8px" data-local>Leer solo en el teléfono (sin IA)</button>
     <div class="spacer"></div>
     <button class="btn ghost block" data-manual>Prefiero agregar a mano</button>`);
   const thumbs = $('.thumbs', sh);
@@ -495,12 +496,30 @@ function openScan(kind) {
     go.disabled = !shots.length;
   }));
   $('[data-manual]', sh).addEventListener('click', () => { closeModal(); isMenu ? openMenuManual() : openItemEditor(null); });
-  go.addEventListener('click', async () => {
+  const run = async (forceLocal) => {
     const body = $('.sheet');
-    body.innerHTML = `<div class="scan-wait"><div class="spinner"></div><b>Leyendo ${isMenu ? 'la carta' : 'la boleta'}…</b><p class="muted">Suele tardar entre 5 y 20 segundos.</p></div>`;
+    body.innerHTML = `<div class="scan-wait"><div class="spinner"></div><b data-st>Leyendo ${isMenu ? 'la carta' : 'la boleta'}…</b>
+      <p class="muted" data-sub>${forceLocal ? 'Usando el lector del teléfono.' : 'Suele tardar entre 5 y 30 segundos.'}</p></div>`;
+    const st = (t, sub) => { const a = $('[data-st]'), b = $('[data-sub]'); if (a && t) a.textContent = t; if (b && sub != null) b.textContent = sub; };
+    let res = null;
+    if (!forceLocal) {
+      try {
+        const ctrl = new AbortController();
+        const to = setTimeout(() => ctrl.abort(), 55000);
+        const r = await fetch('/api/scan', { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mesaId: S.mesa.id, kind, images: shots }) });
+        clearTimeout(to);
+        const data = await r.json().catch(() => ({}));
+        if (r.ok && data.items?.length) res = data;
+      } catch {}
+    }
     try {
-      const res = await api('/api/scan', { mesaId: S.mesa.id, kind, images: shots });
-      if (!res.items.length) throw new Error('No encontramos ítems en la foto. Prueba con una foto más nítida.');
+      if (!res) {
+        // Respaldo: lector propio en el teléfono, sin API
+        if (!forceLocal) st('Usando el lector del teléfono…', 'La IA no respondió a tiempo, así que leemos la foto aquí mismo.');
+        const { readLocally } = await import('./ocr.js');
+        res = await readLocally(shots, kind, (p, t) => st(`${t} ${Math.round(p * 100)}%`));
+      }
+      if (!res.items.length) throw new Error('No encontramos ítems con precio en la foto. Prueba con una foto más cerca, derecha y con buena luz, o agrega a mano.');
       openReview(res);
     } catch (e) {
       modal(`<h2>No se pudo leer la foto</h2><p>${esc(e.message)}</p>
@@ -510,7 +529,9 @@ function openScan(kind) {
         $('[data-manual]', s).onclick = () => { closeModal(); isMenu ? openMenuManual() : openItemEditor(null); };
       });
     }
-  });
+  };
+  go.addEventListener('click', () => run(false));
+  $('[data-local]', sh).addEventListener('click', () => shots.length ? run(true) : toast('Primero saca o elige una foto'));
 }
 
 function openReview(res) {
@@ -518,6 +539,7 @@ function openReview(res) {
   const rows = res.items.map((i) => ({ ...i }));
   const hasItems = isMenu ? S.mesa.menu.length : S.mesa.items.length;
   const sh = modal(`<h2>Revisa lo que leímos</h2>
+    ${res.local ? '<div class="notice warn" style="margin:-4px 0 10px">📱 Leído con el lector del teléfono: revisa bien nombres y precios.</div>' : ''}
     <p class="muted" style="margin-top:-6px">Corrige cualquier nombre o precio antes de cargar. ${isMenu ? '' : 'Las cantidades se separan en unidades para que cada uno marque las suyas.'}</p>
     <div data-rows></div>
     <button class="btn sm ghost" data-addrow>＋ Agregar fila</button>

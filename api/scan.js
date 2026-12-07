@@ -2,30 +2,63 @@
 // Usa Google Gemini (GEMINI_API_KEY, tiene plan gratis sin tarjeta) o Claude (ANTHROPIC_API_KEY).
 import { exists } from './_store.js';
 
-const GEMINI_MODELS = [process.env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'].filter(Boolean);
+// Modelos rápidos primero; si uno está saturado (503), lento o agotado (429), se prueba otro.
+const GEMINI_MODELS = [...new Set([
+  process.env.GEMINI_MODEL,
+  'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.8-flash', 'gemini-3.1-flash-lite',
+  'gemini-flash-latest', 'gemini-3.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash',
+].filter(Boolean))];
 const CLAUDE_MODEL = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
+const DEADLINE_MS = 48000; // la función tiene 60 s; dejamos margen para responder
+const HEDGE_MS = 11000; // si un modelo no contesta en 11 s, se lanza otro en paralelo
 
-async function askGemini(key, imgs, prompt) {
-  const parts = [...imgs.map((i) => ({ inline_data: { mime_type: i.type, data: i.data } })), { text: prompt }];
-  let last = '';
-  for (const model of GEMINI_MODELS) {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST',
-      headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
-    });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok) {
-      const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-      if (text) return text;
-      last = 'respuesta vacía';
-      continue;
-    }
-    last = `${model}: ${r.status} ${data.error?.message || ''}`;
-    console.error('Gemini error', last);
-    if (r.status === 400 || r.status === 401 || r.status === 403) throw new Error(last); // clave mala: no sirve probar otro modelo
+async function callGemini(key, model, parts, signal) {
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST',
+    signal,
+    headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
+    body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(`${model}: ${r.status} ${data.error?.message || ''}`);
+    e.fatal = r.status === 401 || r.status === 403 || /API key/i.test(data.error?.message || '');
+    throw e;
   }
-  throw new Error(last);
+  const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
+  extractJson(text); // si no es JSON válido, cuenta como fallo y se prueba otro modelo
+  return text;
+}
+
+// Lanza modelos escalonados y se queda con la primera respuesta válida.
+function askGemini(key, imgs, prompt) {
+  const parts = [...imgs.map((i) => ({ inline_data: { mime_type: i.type, data: i.data } })), { text: prompt }];
+  const ctrl = new AbortController();
+  return new Promise((resolve, reject) => {
+    let next = 0, running = 0, done = false, lastErr = 'sin modelos';
+    const finish = (fn, v) => { if (!done) { done = true; clearTimeout(deadline); clearInterval(hedge); ctrl.abort(); fn(v); } };
+    const launch = () => {
+      if (done || next >= GEMINI_MODELS.length) {
+        if (!running && !done) finish(reject, new Error(lastErr));
+        return;
+      }
+      const model = GEMINI_MODELS[next++];
+      running++;
+      callGemini(key, model, parts, ctrl.signal)
+        .then((t) => finish(resolve, t))
+        .catch((e) => {
+          running--;
+          if (done) return;
+          lastErr = e.message;
+          console.error('Gemini error', e.message);
+          if (e.fatal) return finish(reject, e);
+          launch(); // falló: probar el siguiente de inmediato
+        });
+    };
+    const deadline = setTimeout(() => finish(reject, new Error('timeout: ' + lastErr)), DEADLINE_MS);
+    const hedge = setInterval(() => running < 3 && launch(), HEDGE_MS);
+    launch();
+  });
 }
 
 async function askClaude(key, imgs, prompt) {
