@@ -1,0 +1,14 @@
+{
+  "name": "cuentas-claras",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Divide la cuenta en el restaurante: foto a la boleta o a la carta, cada uno marca lo suyo y se calcula quién le transfiere a quién.",
+  "scripts": {
+    "dev": "node dev-server.js",
+    "test": "node test/calc.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
