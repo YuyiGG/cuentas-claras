@@ -655,12 +655,16 @@ function openShare() {
     <div class="big-code">${S.mesa.id}</div>
     <div class="row">
       <button class="btn ghost grow" data-copy>Copiar link</button>
-      ${navigator.share ? '<button class="btn grow" data-native>Compartir</button>' : ''}
+      ${navigator.share || window.CuentasClarasAndroid ? '<button class="btn grow" data-native>Compartir</button>' : ''}
     </div>
     <div class="spacer"></div>
     <button class="btn soft block" data-addp>＋ Agregar a alguien sin celular</button>`, (sh) => {
     $('[data-copy]', sh).onclick = () => copy(url, 'Link copiado');
-    $('[data-native]', sh)?.addEventListener('click', () => navigator.share({ title: 'Cuentas Claras', text: `Únete a la mesa "${S.mesa.title}" para dividir la cuenta`, url }).catch(() => {}));
+    $('[data-native]', sh)?.addEventListener('click', () => {
+      const text = `Únete a la mesa "${S.mesa.title}" en Cuentas Claras para dividir la cuenta (código ${S.mesa.id}):`;
+      if (window.CuentasClarasAndroid) window.CuentasClarasAndroid.share(`${text} ${url}`);
+      else navigator.share({ title: 'Cuentas Claras', text, url }).catch(() => {});
+    });
     $('[data-addp]', sh).onclick = async () => {
       const name = await askText({ title: 'Agregar persona', label: 'Nombre', placeholder: 'Ej: Tía Rosa', ok: 'Agregar' });
       if (name?.trim()) dispatch({ type: 'join', pid: uid(), name });
@@ -810,7 +814,8 @@ const handlers = {
   },
   'share-summary': () => {
     const text = summaryText();
-    if (navigator.share) navigator.share({ text }).catch(() => copy(text, 'Resumen copiado'));
+    if (window.CuentasClarasAndroid) window.CuentasClarasAndroid.share(text);
+    else if (navigator.share) navigator.share({ text }).catch(() => copy(text, 'Resumen copiado'));
     else copy(text, 'Resumen copiado');
   },
 };
@@ -843,6 +848,37 @@ app.addEventListener('input', (e) => {
 });
 
 // ---------------- pantallas de entrada ----------------
+// ---------- instalar la app ----------
+const APK_URL = 'https://github.com/YuyiGG/cuentas-claras/releases/latest/download/cuentas-claras.apk';
+let deferredInstall = null;
+const inApk = /CuentasClarasApp/.test(navigator.userAgent);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault(); deferredInstall = e;
+  const busy = /INPUT|TEXTAREA/.test(document.activeElement?.tagName || '');
+  if (!S.mesa && !busy && !new URLSearchParams(location.search).get('m')) renderHome();
+});
+if ('serviceWorker' in navigator && !inApk) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+function installCard() {
+  if (inApk || standalone()) return '';
+  const ua = navigator.userAgent;
+  const android = /Android/i.test(ua);
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (store.get('cc:hideInstall')) return '';
+  return `<section class="card install">
+    <div class="row" style="align-items:flex-start"><img src="icon-192.png" alt="" width="44" height="44" style="border-radius:11px">
+      <div class="grow"><h3 style="margin:0 0 2px">Ten Cuentas Claras a mano</h3>
+      <p class="muted small" style="margin:0">Quien no la instale igual puede usarla desde este link, sin descargar nada.</p></div>
+      <button class="x-btn" data-hide-install aria-label="Ocultar">×</button></div>
+    <div class="spacer"></div>
+    ${android ? `<a class="btn accent block" href="${APK_URL}">📲 Descargar app para Android (APK)</a>` : ''}
+    ${deferredInstall ? `<button class="btn ${android ? 'ghost' : 'accent'} block" style="margin-top:8px" data-install>➕ Agregar a la pantalla de inicio</button>` : ''}
+    ${ios ? '<p class="small" style="margin:4px 0 0;color:var(--ink-2)">En iPhone: toca <b>Compartir</b> <span style="font-size:15px">⎋</span> y luego <b>"Agregar a inicio"</b>.</p>' : ''}
+    ${!android && !ios && !deferredInstall ? `<p class="small" style="margin:0;color:var(--ink-2)">¿Tienes Android? <a href="${APK_URL}">Descarga la APK</a>, o abre esta página en tu celular.</p>` : ''}
+  </section>`;
+}
+
 function renderHome(error) {
   clearInterval(S.timer);
   S.mesa = null;
@@ -869,6 +905,7 @@ function renderHome(error) {
       <h2>Unirme a una mesa</h2>
       <div class="row"><input name="code" class="code-input grow" placeholder="CÓDIGO" maxlength="6" autocomplete="off" required /><button class="btn">Entrar</button></div>
     </form>
+    ${installCard()}
     ${recent.length ? `<section class="card recent"><h3>Mesas recientes</h3>${recent.map((r) => `<div class="recent-row"><a href="/?m=${r.id}"><span>${esc(r.title)}</span><span class="mono muted">${r.id}</span></a><button class="x-btn" data-forget="${r.id}" aria-label="Quitar ${esc(r.title)} de recientes">×</button></div>`).join('')}</section>` : ''}
     <p class="muted small" style="text-align:center;padding:10px 0 40px">Cuentas claras conservan la amistad 🤝</p>
   </div>`;
@@ -894,6 +931,14 @@ function renderHome(error) {
       btn.textContent = 'Crear mesa';
     }
   });
+  $('[data-install]')?.addEventListener('click', async () => {
+    if (!deferredInstall) return;
+    deferredInstall.prompt();
+    await deferredInstall.userChoice.catch(() => {});
+    deferredInstall = null;
+    renderHome();
+  });
+  $('[data-hide-install]')?.addEventListener('click', () => { store.set('cc:hideInstall', true); renderHome(); });
   $$('[data-forget]').forEach((b) => b.addEventListener('click', () => { forgetMesa(b.dataset.forget); renderHome(); toast('Quitada de recientes'); }));
   $('[data-join]').addEventListener('submit', (e) => {
     e.preventDefault();

@@ -1,0 +1,51 @@
+plugins { id 'com.android.application' }
+
+// Firma: si GitHub tiene los secretos de la llave, se usa siempre la misma (las actualizaciones
+// se instalan encima). Si no, se firma con una llave temporal de depuración.
+def ksPath = System.getenv('KEYSTORE_FILE')
+def hasKey = ksPath && new File(ksPath).exists()
+
+// versionCode crece con cada compilación de GitHub Actions
+def buildNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
+android {
+    namespace 'cl.cuentasclaras.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'cl.cuentasclaras.app'
+        minSdk 24
+        targetSdk 35
+        versionCode buildNumber
+        versionName "1.0.${buildNumber}"
+    }
+
+    signingConfigs {
+        release {
+            if (hasKey) {
+                storeFile file(ksPath)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS') ?: 'cuentasclaras'
+                keyPassword System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig hasKey ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    buildFeatures { buildConfig true }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+}

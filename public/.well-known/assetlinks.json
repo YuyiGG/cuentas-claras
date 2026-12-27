@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "cl.cuentasclaras.app",
+    "sha256_cert_fingerprints": ["D7:E7:12:57:DB:58:DB:10:D0:00:9D:7F:FC:EF:57:81:2F:2D:3E:A3:C2:3A:79:8C:8E:3A:95:D6:1D:9E:1C:33"]
+  }
+}]

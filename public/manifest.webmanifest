@@ -1,9 +1,22 @@
 {
   "name": "Cuentas Claras",
   "short_name": "Cuentas Claras",
+  "description": "Divide la cuenta sin calculadora: foto a la boleta, cada uno marca lo suyo y quién le transfiere a quién.",
+  "id": "/",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#0D0D0F",
   "theme_color": "#0D0D0F",
-  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+  "lang": "es-CL",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "related_applications": [
+    { "platform": "play", "id": "cl.cuentasclaras.app", "url": "https://github.com/YuyiGG/cuentas-claras/releases/latest" }
+  ]
 }
