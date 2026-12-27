@@ -136,7 +136,7 @@ function receiptLine(line) {
   let head = line.slice(0, last.index);
   let qty = 1, cut = false;
   // "2X2.750" o "2 x $2.750"
-  let m = /(\d{1,2})\s*[xX]\s*\$?\s?(\d{1,3}(?:[.,]\d{3})+|\d{3,6})/.exec(head);
+  let m = /(\d{1,2})\s*[xX×*]{1,2}\s*\$?\s?(\d{1,3}(?:[.,]\d{3})+|\d{3,6})/.exec(head);
   if (m) { qty = Number(m[1]); head = head.slice(m.index + m[0].length); cut = true; }
   else {
     // "33.890" = 3X3.890 pegado: se confirma si 3 × 3.890 = total
