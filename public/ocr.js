@@ -68,20 +68,23 @@ function prepare(dataUrl) {
 
 // ----------------- interpretación del texto -----------------
 
-const SKIP = /\b(sub\s*-?\s*total|total|propina|servicio|sugerid|iva|neto|exento|efectivo|vuelto|cambio|tarjeta|d[eé]bito|cr[eé]dito|redcompra|transbank|webpay|pago|boleta|factura|rut|r\.u\.t|giro|fecha|hora|mesa|garz[oó]n|mozo|cajer|folio|n[°º]|ticket|gracias|direcci|fono|tel[eé]f|www|\.cl\b|comuna|santiago|timbre|sii|res\.|cuenta|personas|cubiertos|descuento|dcto|saldo|caja|vendedor|cliente)\b/i;
+const SKIP = /\b(sub\s*-?\s*total|total|propina|servicio|sugerid|iva|neto|exento|efectivo|vuelto|cambio|tarjeta|d[eé]bito|cr[eé]dito|redcompra|transbank|webpay|pago|boleta|factura|rut|r\.u\.t|giro|fecha|hora|mesa|garz[oó]n|mozo|cajer|folio|n[°º]|ticket|gracias|direcci|fono|tel[eé]f|www|\.cl\b|comuna|santiago|timbre|sii|res\.|cuenta|personas|cubiertos|descuento|dcto|saldo|caja|vendedor|cliente|club|acumul|beneficio|puntos|verifica|afecto|exento|redondeo|donaci|art[ií]c|suc|sucursal|caja|electr[oó]nica|c[oó]digo)\b/i;
+const DISCOUNT = /(^|\s)-\s*\$?\s?\d|\b(dcto|desc(uento)?|ahorro|oferta|promo|rebaja|lleve|cupon|cup[oó]n)\b/i;
+const WEIGHT_LINE = /^\W*[a-z]{0,2}\s*x?\s*\d+[.,]\d{1,3}\s*(kg|kgs|kilos?|gr)\b/i;
+const SUPER = /\b(lider|l[ií]der|jumbo|unimarc|tottus|santa isabel|acuenta|mi club|art[ií]c|c[oó]digo|kg|supermercado|express)\b/i;
 
 const LETTER = /[A-Za-zÁÉÍÓÚÑáéíóúñÜü]/;
 
 // Convierte "12.990", "12,990", "$ 12 990", "12990" a número. Devuelve NaN si no parece precio.
 export function toPrice(raw) {
-  let s = String(raw).replace(/[$\s]/g, '');
+  let s = String(raw).replace(/[$\s]/g, '').replace(/;/g, '.');
   if (/^\d{1,3}([.,]\d{3})+$/.test(s)) s = s.replace(/[.,]/g, '');
   else s = s.replace(/[.,]\d{1,2}$/, '').replace(/[.,]/g, '');
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
 }
 
-const PRICE_RE = /\$?\s?(\d{1,3}(?:[.,\s]\d{3})+|\d{3,7})(?:[.,]\d{2})?(?![\d.,])/g;
+const PRICE_RE = /(?<![\d.,;])\$?\s?(\d{1,3}(?:[.,;]\d{3})+|[1-9]\d{2,5})(?:[.,]\d{2})?(?![\d.,;])(?!\s?(?:k?g|grs?|ml|cc|lts?|l|un|cm|mm|kilos?)\b)/gi;
 
 function cleanName(s) {
   return s
@@ -122,7 +125,93 @@ function pairsInLine(line) {
   return out.map((p) => ({ ...p, name: p.name.replace(PRICE_RE, ' ') }));
 }
 
+// Una línea de boleta: el ÚLTIMO precio es el total de la línea; lo de antes es el nombre
+// (limpiando códigos de barra, "2X2.750" y basura de lectura al inicio).
+function receiptLine(line) {
+  const ms = [...line.matchAll(PRICE_RE)];
+  if (!ms.length) return null;
+  const last = ms.at(-1);
+  const total = toPrice(last[1]);
+  if (!(total >= 100 && total <= 5_000_000)) return null;
+  let head = line.slice(0, last.index);
+  let qty = 1, cut = false;
+  // "2X2.750" o "2 x $2.750"
+  let m = /(\d{1,2})\s*[xX]\s*\$?\s?(\d{1,3}(?:[.,]\d{3})+|\d{3,6})/.exec(head);
+  if (m) { qty = Number(m[1]); head = head.slice(m.index + m[0].length); cut = true; }
+  else {
+    // "33.890" = 3X3.890 pegado: se confirma si 3 × 3.890 = total
+    m = /(?:^|\s)(\d)(\d{1,3}[.,]\d{3})(?=\s+\D)/.exec(head);
+    if (m && Number(m[1]) * toPrice(m[2]) === total) { qty = Number(m[1]); head = head.slice(m.index + m[0].length); cut = true; }
+    else {
+      // código de barras (y la basura antes de él)
+      m = /\d{8,14}\.?\s+(?=\D)/.exec(head);
+      if (m) { head = head.slice(m.index + m[0].length); cut = true; }
+      else {
+        m = /^\s*(\d{1,2})\s*(?:x|X|un\.?|uds?\.?|\*)?\s+(?=\D)/.exec(head);
+        if (m) { qty = Number(m[1]) || 1; head = head.slice(m[0].length); }
+      }
+    }
+  }
+  head = head.replace(PRICE_RE, ' ');           // precios unitarios sueltos
+  if (!cut) head = head.replace(/^(\s*[^\s\d]{1,2}\s+)+(?=\S{3,})/, ''); // letras sueltas de basura al inicio
+  head = head.replace(/\s\d\s*\$?\s*$/, ' '); // "$" leído como "5" al final
+  return { head, total, qty };
+}
+
 export function parseText(text, kind) {
+  if (kind === 'receipt') return parseReceipt(text);
+  return parseMenu(text);
+}
+
+function parseReceipt(text) {
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').replace(/(\d);(\d)/g, '$1.$2').trim()).filter(Boolean);
+  const items = [];
+  let pending = '', discount = 0, subtotal = 0, total = 0, itemsCount = 0;
+  const unreadDiscounts = []; // líneas de descuento cuyo monto no se pudo leer
+  const isSuper = SUPER.test(text);
+  for (const line of lines) {
+    const cnt = /art[ií]c\w*\D{0,15}?(\d{1,3})\s*$/i.exec(line);
+    if (cnt) { itemsCount = Number(cnt[1]); continue; }
+    if (/sub\s*-?\s*total/i.test(line)) { const r = receiptLine(line); if (r) subtotal = r.total; pending = ''; continue; }
+    if (/\btotal\b/i.test(line) && !/propina|servicio|afecto|exento|iva|acumul|art[ií]c/i.test(line)) {
+      const r = receiptLine(line); if (r) total = Math.max(total, r.total); pending = ''; continue;
+    }
+    if (WEIGHT_LINE.test(line)) continue; // "x 1.585 KG": el precio ya vino en la línea del producto
+    if (DISCOUNT.test(line) && !SKIP.test(line.replace(/desc(uento)?|dcto/gi, ''))) {
+      const r = receiptLine(line);
+      if (r) {
+        const prev = items.at(-1);
+        if (prev && r.total < prev.total) prev.total -= r.total;
+        else discount += r.total;
+      } else if (items.length) unreadDiscounts.push(items.length - 1);
+      pending = '';
+      continue;
+    }
+    if (SKIP.test(line)) { pending = ''; continue; }
+    const r = receiptLine(line);
+    if (!r) {
+      const letters = (line.match(new RegExp(LETTER, 'g')) || []).length;
+      pending = letters >= 4 && line.length <= 40 ? line : '';
+      continue;
+    }
+    let name = cleanName(r.head.replace(/\d{5,}/g, ' '));
+    if ((name.match(new RegExp(LETTER, 'g')) || []).length < 3 && pending) name = cleanName(pending);
+    pending = '';
+    if ((name.match(new RegExp(LETTER, 'g')) || []).length < 3) continue;
+    items.push({ name: titleCase(name), qty: r.qty, total: r.total, cat: '', desc: '' });
+  }
+  // Conciliación: si sobra exactamente lo de un descuento ilegible, se le resta a ese producto
+  const sum = items.reduce((a, i) => a + i.total, 0) - discount;
+  const ref = subtotal || total;
+  if (ref && unreadDiscounts.length === 1 && sum > ref) {
+    const it = items[unreadDiscounts[0]];
+    if (sum - ref < it.total) it.total -= sum - ref;
+  }
+  return { kind: 'receipt', items, subtotal, total, discount, tip: 0, tipPct: 0, itemsCount, place: isSuper ? 'supermercado' : 'restaurante', local: true };
+}
+
+function parseMenu(text) {
+  const kind = 'menu';
   const items = [];
   let cat = '';
   let pendingName = '';
@@ -164,15 +253,7 @@ export function parseText(text, kind) {
     pendingName = '';
   }
 
-  // buscar el total impreso para comparar
-  let total = 0, subtotal = 0;
-  for (const line of lines) {
-    const prices = [...line.matchAll(PRICE_RE)].map((m) => toPrice(m[1])).filter((n) => n >= 100);
-    if (!prices.length) continue;
-    if (/sub\s*-?\s*total/i.test(line)) subtotal = prices.at(-1);
-    else if (/\btotal\b/i.test(line) && !/propina|servicio/i.test(line)) total = Math.max(total, prices.at(-1));
-  }
-  return { kind, items, subtotal, total, discount: 0, tip: 0, tipPct: 0, local: true };
+  return { kind, items, subtotal: 0, total: 0, discount: 0, tip: 0, tipPct: 0, local: true };
 }
 
 // Lee 1 a 4 fotos en el teléfono. onProgress(0..1, texto)

@@ -162,6 +162,15 @@ export function applyAction(prev, a, now = Date.now()) {
       log(`${who} asignó ${it.name} a ${names.length ? names.join(', ') : 'nadie'}`);
       break;
     }
+    case 'bulkClaims': {
+      const ids = new Set(s.people.map((p) => p.id));
+      const pids = [...new Set((a.pids || []).filter((x) => ids.has(x)))];
+      const set = new Set(a.iids || []);
+      let n = 0;
+      for (const it of s.items) if (set.has(it.id)) { it.claims = [...pids]; n++; }
+      if (n) log(`${who} dividió ${n} ítem${n === 1 ? '' : 's'} entre ${pids.length === s.people.length ? 'todos' : pids.map((x) => P(x).name).join(', ')}`);
+      break;
+    }
     case 'setMenu': {
       const list = (Array.isArray(a.menu) ? a.menu : []).slice(0, MAX_MENU).map((m) => ({
         id: okId(m.id),

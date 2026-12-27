@@ -217,6 +217,7 @@ function viewConsumo(m, c) {
     ${[['todo', `Todo (${m.items.length})`], ['mio', 'Lo mío'], ['libre', `Sin asignar (${c.unassignedItems.length})`]]
       .map(([k, l]) => `<button class="filter ${S.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`).join('')}
   </div>
+  ${c.unassignedItems.length && m.people.length > 1 ? `<button class="btn soft block sm" style="margin-bottom:10px" data-act="split-free">👥 Dividir lo no marcado (${c.unassignedItems.length}) entre todos</button>` : ''}
   <div class="items">${list.map(itemRow).join('') || `<div class="empty">${S.filter === 'libre' ? '🎉 Todo está asignado' : 'Aún no marcas nada'}</div>`}</div>
   <p class="muted small" style="margin:10px 4px">Toca <b>Yo</b> en lo que consumiste. Si algo se compartió, que cada uno lo marque y se divide solo. Toca un ítem para editarlo o asignárselo a otra persona.</p>
   ` : `
@@ -409,11 +410,13 @@ function closeModal() {
 }
 
 function peoplePicker(selected) {
-  return `<div class="pick">${S.mesa.people.map((p) => `<button type="button" class="${selected.includes(p.id) ? 'on' : ''}" data-pid="${p.id}">${av(p)}${esc(p.name)}</button>`).join('')}</div>`;
+  return `<div class="pick">${S.mesa.people.length > 2 ? '<button type="button" data-all>👥 Todos</button>' : ''}${S.mesa.people.map((p) => `<button type="button" class="${selected.includes(p.id) ? 'on' : ''}" data-pid="${p.id}">${av(p)}${esc(p.name)}</button>`).join('')}</div>`;
 }
 function bindPicker(root) {
-  $$('.pick button', root).forEach((b) => b.addEventListener('click', () => b.classList.toggle('on')));
-  return () => $$('.pick button.on', root).map((b) => b.dataset.pid);
+  const btns = $$('.pick button[data-pid]', root);
+  btns.forEach((b) => b.addEventListener('click', () => b.classList.toggle('on')));
+  $('.pick [data-all]', root)?.addEventListener('click', () => { const all = btns.every((b) => b.classList.contains('on')); btns.forEach((b) => b.classList.toggle('on', !all)); });
+  return () => btns.filter((b) => b.classList.contains('on')).map((b) => b.dataset.pid);
 }
 
 function askText({ title, label, value = '', placeholder = '', inputmode = 'text', ok = 'Guardar', extra = '' }) {
@@ -556,12 +559,16 @@ function openReview(res) {
   const isMenu = res.kind === 'menu';
   const rows = res.items.map((i) => ({ ...i }));
   const hasItems = isMenu ? S.mesa.menu.length : S.mesa.items.length;
+  const isSuper = !isMenu && res.place === 'supermercado';
   const sh = modal(`<h2>Revisa lo que leímos</h2>
+    ${isSuper ? '<div class="notice ok" style="margin:-4px 0 10px">🛒 Boleta de supermercado: se carga sin propina.</div>' : ''}
     ${res.local ? '<div class="notice warn" style="margin:-4px 0 10px">📱 Leído con el lector del teléfono: revisa bien nombres y precios.</div>' : ''}
-    <p class="muted" style="margin-top:-6px">Corrige cualquier nombre o precio antes de cargar. ${isMenu ? '' : 'Las cantidades se separan en unidades para que cada uno marque las suyas.'}</p>
+    <p class="muted" style="margin-top:-6px">Corrige cualquier nombre o precio antes de cargar.</p>
     <div data-rows></div>
     <button class="btn sm ghost" data-addrow>＋ Agregar fila</button>
     <div data-check></div>
+    ${isMenu ? '' : `<label class="row small" style="margin-top:12px;gap:8px;color:var(--ink-2)"><input type="checkbox" data-split ${isSuper ? '' : 'checked'} style="width:18px;height:18px;accent-color:var(--lavender)">
+      Separar cantidades en unidades (ej. "4× Hot Dog" → 4 ítems, para que cada uno marque los suyos)</label>`}
     ${hasItems ? `<div class="choice" style="margin-top:14px">
       <label><input type="radio" name="mode" value="add" ${isMenu ? '' : 'checked'}><b>Agregar</b><small>a lo que ya hay</small></label>
       <label><input type="radio" name="mode" value="replace" ${isMenu ? 'checked' : ''}><b>Reemplazar</b><small>borra lo anterior</small></label>
@@ -570,14 +577,21 @@ function openReview(res) {
 
   const drawRows = () => {
     $('[data-rows]', sh).innerHTML = rows.map((r, i) => `<div class="review-row">
-      <input value="${esc(r.qty > 1 && !isMenu ? `${r.qty}× ${r.name}` : r.name)}" data-i="${i}" data-f="name" />
+      <input value="${esc(r.qty > 1 && Number.isInteger(r.qty) && !isMenu ? `${r.qty}× ${r.name}` : r.name)}" data-i="${i}" data-f="name" />
       <input value="${Math.round(r.total)}" inputmode="numeric" data-i="${i}" data-f="total" />
       <button class="x" data-rm="${i}" aria-label="Quitar">×</button></div>`).join('');
-    const sum = rows.reduce((a, r) => a + (Number(r.total) || 0), 0);
-    const ref = res.subtotal || (res.total && res.tip ? res.total - res.tip : res.total);
+    const gross = rows.reduce((a, r) => a + (Number(r.total) || 0), 0);
+    const disc = Number(res.discount) || 0;
+    const ref = res.subtotal || (res.total ? res.total - (res.tip || 0) : 0);
+    const match = ref && (Math.abs(ref - gross) < 1 || Math.abs(ref - (gross - disc)) < 1);
+    const sum = ref && Math.abs(ref - gross) < 1 ? gross : gross - disc;
+    const units = rows.reduce((a, r) => a + (Number.isInteger(r.qty) && r.qty > 0 ? r.qty : 1), 0);
     $('[data-check]', sh).innerHTML = isMenu ? `<p class="muted small">${rows.length} platos</p>` : `
-      <div class="notice ${ref && Math.abs(ref - sum) >= 1 ? 'warn' : 'ok'}">Suma de ítems: <b class="mono">&nbsp;${fmt(sum)}</b>
-      ${ref ? (Math.abs(ref - sum) < 1 ? '&nbsp;✓ coincide con la boleta' : `&nbsp;· la boleta dice ${fmt(ref)}`) : ''}</div>`;
+      <div class="notice ${ref && !match ? 'warn' : 'ok'}" style="flex-direction:column;gap:2px">
+        <div>Suma de ítems: <b class="mono">${fmt(sum)}</b>${disc ? ` <span class="small">(con descuento de ${fmt(disc)})</span>` : ''}
+        ${ref ? (match ? ' ✓ coincide con la boleta' : ` · la boleta dice <b class="mono">${fmt(ref)}</b> (diferencia ${fmt(ref - sum)}). Revisa si falta algo o hay un precio mal leído.`) : ''}</div>
+        ${res.itemsCount ? `<div class="small">${units} de ${res.itemsCount} artículos${units === res.itemsCount ? ' ✓' : ' · revisa las cantidades'}</div>` : ''}
+      </div>`;
   };
   drawRows();
   sh.addEventListener('input', (e) => {
@@ -601,20 +615,23 @@ function openReview(res) {
       render();
       return;
     }
+    const split = $('[data-split]', sh)?.checked;
     const items = [];
     for (const r of valid) {
       const q = Math.round(r.qty);
-      if (q > 1 && q <= 20 && Math.abs(r.qty - q) < 1e-9) {
+      if (split && q > 1 && q <= 20 && Math.abs(r.qty - q) < 1e-9) {
         for (let k = 0; k < q; k++) items.push({ id: uid(), name: r.name, price: r.total / q, claims: [] });
       } else {
-        items.push({ id: uid(), name: r.qty > 1 ? `${r.qty}× ${r.name}` : r.name, price: r.total, claims: [] });
+        const qn = r.qty > 1 ? (Number.isInteger(r.qty) ? `${r.qty}× ` : `${String(r.qty).replace('.', ',')} kg `) : '';
+        items.push({ id: uid(), name: qn + r.name, price: r.total, claims: [] });
       }
     }
     dispatch({ type: replace ? 'replaceItems' : 'addItems', items, source: 'la foto de la boleta' });
     const ref = res.subtotal || (res.total && res.tip ? res.total - res.tip : 0);
     if (ref) dispatch({ type: 'setReceiptTotal', amount: ref });
     if (res.discount) dispatch({ type: 'setDiscount', amount: res.discount });
-    if (res.tipPct && res.tipPct !== S.mesa.tipPct) dispatch({ type: 'setTip', pct: res.tipPct });
+    if (isSuper) { if (S.mesa.tipPct) dispatch({ type: 'setTip', pct: 0 }); }
+    else if (res.tipPct && res.tipPct !== S.mesa.tipPct) dispatch({ type: 'setTip', pct: res.tipPct });
     S.tab = 'consumo';
     S.filter = 'todo';
     render();
@@ -741,6 +758,13 @@ const handlers = {
   share: () => openShare(),
   person: (t) => openPerson(t.dataset.id),
   'mesa-menu': () => openMesaMenu(),
+  'split-free': () => {
+    const free = compute(S.mesa).unassignedItems;
+    if (!free.length) return;
+    if (!confirm(`¿Dividir ${free.length} ítem(s) sin marcar entre las ${S.mesa.people.length} personas de la mesa?`)) return;
+    dispatch({ type: 'bulkClaims', iids: free.map((i) => i.id), pids: S.mesa.people.map((p) => p.id) });
+    toast('Dividido entre todos');
+  },
   'see-free': () => { S.tab = 'consumo'; S.filter = 'libre'; render(); window.scrollTo(0, 0); },
   'rename-mesa': async () => {
     const t = await askText({ title: 'Nombre de la mesa', label: 'Nombre', value: S.mesa.title });
